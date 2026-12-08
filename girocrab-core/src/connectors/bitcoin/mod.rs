@@ -507,6 +507,114 @@ async fn get_json_try(http: &reqwest::Client, url: &str) -> Result<Value, Attemp
     })
 }
 
+/// Parses the BTC address group without making network requests.
+pub fn parse_address_group(input: &str) -> CoreResult<Vec<String>> {
+    if let Some(address) = keys::normalize_mainnet_address(input) {
+        return Ok(vec![address]);
+    }
+    let invalid_group = || CoreError::invalid(tr("Mehrere Bitcoin-Adressen mit Kommas trennen."));
+    let input = input.trim();
+    let addresses = if let Some((symbol, rest)) = input.split_once('(') {
+        if !symbol.trim().eq_ignore_ascii_case("BTC") {
+            return Err(invalid_group());
+        }
+        rest.strip_suffix(')').ok_or_else(invalid_group)?
+    } else {
+        if !input.contains(',') {
+            return Err(CoreError::invalid(tr("Die Bitcoin-Adresse ist ungültig.")));
+        }
+        input
+    };
+    if addresses.contains(['(', ')']) {
+        return Err(invalid_group());
+    }
+
+    let mut seen = HashSet::new();
+    let mut unique = Vec::new();
+    for (index, address) in addresses.split(',').enumerate() {
+        let address = keys::normalize_mainnet_address(address).ok_or_else(|| {
+            CoreError::invalid(crate::i18n::trf(
+                "BTC-Adresse {0} ist ungültig.",
+                &[&(index + 1)],
+            ))
+        })?;
+        if seen.insert(address.clone()) {
+            unique.push(address);
+        }
+    }
+    Ok(unique)
+}
+
+pub(crate) fn is_address_group(input: &str) -> bool {
+    let input = input.trim();
+    input.starts_with(['1', '3'])
+        || input
+            .get(..3)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("bc1"))
+        || input
+            .split_once('(')
+            .is_some_and(|(symbol, _)| symbol.trim().eq_ignore_ascii_case("BTC"))
+}
+
+pub(crate) fn canonical_address_group(input: &str) -> CoreResult<String> {
+    let mut addresses = parse_address_group(input)?;
+    addresses.sort_unstable();
+    Ok(addresses.join(", "))
+}
+
+/// Sums confirmed balances. A failed request invalidates the total.
+async fn confirmed_address_group_balance(
+    input: &str,
+    http: &reqwest::Client,
+    base: &str,
+) -> CoreResult<u64> {
+    let addresses = parse_address_group(input)?;
+    let mut total = 0u64;
+    for address in addresses {
+        total = total
+            .checked_add(confirmed_sats_for_address(http, base, &address).await?)
+            .filter(|&value| value <= MAX_SATS as u64)
+            .ok_or_else(|| CoreError::invalid(tr("Der Bitcoin-Gesamtbestand ist ungültig.")))?;
+    }
+    Ok(total)
+}
+
+fn address_balance_client() -> CoreResult<reqwest::Client> {
+    Ok(super::client_builder(std::time::Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?)
+}
+
+async fn confirmed_sats_for_address(
+    http: &reqwest::Client,
+    base: &str,
+    address: &str,
+) -> CoreResult<u64> {
+    let url = format!("{base}/address/{address}");
+    let result =
+        tokio::time::timeout(std::time::Duration::from_secs(12), get_json(http, &url)).await;
+    if let Ok(Ok(response)) = result
+        && let Some(sats) = confirmed_sats(&response, address)
+    {
+        return Ok(sats);
+    }
+    Err(CoreError::Network {
+        message: tr("Der Bitcoin-Bestand konnte nicht abgerufen werden.").into(),
+    })
+}
+
+fn confirmed_sats(response: &Value, address: &str) -> Option<u64> {
+    if response.get("address")?.as_str()? != address {
+        return None;
+    }
+    let stats = response.get("chain_stats")?;
+    let funded = stats.get("funded_txo_sum")?.as_u64()?;
+    let spent = stats.get("spent_txo_sum")?.as_u64()?;
+    funded
+        .checked_sub(spent)
+        .filter(|&balance| balance <= MAX_SATS as u64)
+}
+
 // ------------------------------------------------------------------ prices
 
 /// EUR price of one BTC from mempool.space's `/v1/prices` answer.
@@ -547,6 +655,45 @@ fn cents(sats: i64, eur_per_btc: f64) -> i64 {
 struct State {
     #[serde(default)]
     day_prices: BTreeMap<String, i64>,
+}
+
+async fn fetch_current_eur_price(http: &reqwest::Client) -> CoreResult<f64> {
+    current_eur_price(&get_json(http, &format!("{PRICE_SERVER}/v1/prices")).await?)
+        .ok_or_else(|| CoreError::invalid(tr("Der aktuelle Bitcoin-Kurs ist nicht verfügbar.")))
+}
+
+async fn fetch_address_group(ctx: &ConnectContext) -> CoreResult<FetchResult> {
+    let base = esplora_base(ctx)?;
+    let http = address_balance_client()?;
+    let sats = confirmed_address_group_balance(&ctx.login_name, &http, &base).await? as i64;
+    let price_cents = if sats == 0 {
+        None
+    } else {
+        fetch_current_eur_price(&http)
+            .await
+            .ok()
+            .map(|price| (price * 100.0).round() as i64)
+    };
+    Ok(address_group_result(sats, price_cents))
+}
+
+fn address_group_result(sats: i64, price_cents: Option<i64>) -> FetchResult {
+    // Account references are scoped to the connection. Edits keep the same depot.
+    let mut out = super::bitcoin_core::fetch_result(
+        "Akkumulation Adressen",
+        sats,
+        price_cents.unwrap_or_default(),
+        &super::today(),
+    );
+    out.accounts[0].name = "Akkumulation Adressen".into();
+    if sats > 0 && price_cents.is_none() {
+        out.balances_unknown = std::mem::take(&mut out.balances_reported);
+        out.warnings.push(
+            tr("Kein Bitcoin-Kurs verfügbar. Der BTC-Bestand wurde ohne EUR-Bewertung abgerufen.")
+                .into(),
+        );
+    }
+    out
 }
 
 // ------------------------------------------------------------------ result
@@ -646,9 +793,21 @@ impl BitcoinConnector {
     }
 }
 
+fn esplora_base(ctx: &ConnectContext) -> CoreResult<String> {
+    match ctx.settings.get(SERVER_SETTING).map(|s| s.expose().trim()) {
+        Some(own) if !own.is_empty() => validate_server_url(own),
+        _ => Ok(DEFAULT_SERVER.to_string()),
+    }
+}
+
 #[async_trait]
 impl BankConnector for BitcoinConnector {
     async fn begin(&mut self, ctx: &ConnectContext) -> CoreResult<Phase> {
+        if is_address_group(&ctx.login_name) {
+            parse_address_group(&ctx.login_name)?;
+            self.key = None;
+            return Ok(Phase::Ready);
+        }
         let key = ExtendedPubKey::parse_input(&ctx.login_name).map_err(|e| {
             crate::depot_debug::log(&format!("bitcoin: key rejected: {e:?}"));
             CoreError::invalid(key_message(e))
@@ -662,19 +821,15 @@ impl BankConnector for BitcoinConnector {
     }
 
     async fn fetch(&mut self, ctx: &ConnectContext) -> CoreResult<FetchResult> {
+        if is_address_group(&ctx.login_name) {
+            return fetch_address_group(ctx).await;
+        }
         let key = match &self.key {
             Some(k) => k.clone(),
             None => ExtendedPubKey::parse_input(&ctx.login_name)
                 .map_err(|e| CoreError::invalid(key_message(e)))?,
         };
-        let base = match ctx
-            .settings
-            .get(SERVER_SETTING)
-            .map(|s| s.expose().trim().to_string())
-        {
-            Some(own) if !own.is_empty() => validate_server_url(&own)?,
-            _ => DEFAULT_SERVER.to_string(),
-        };
+        let base = esplora_base(ctx)?;
         let http = super::http_client_same_host()?;
         let (own, raw) = scan(
             &key,
@@ -703,11 +858,7 @@ impl BankConnector for BitcoinConnector {
         } else {
             ctx.state.decode().unwrap_or_default()
         };
-        let price =
-            current_eur_price(&get_json(&http, &format!("{PRICE_SERVER}/v1/prices")).await?)
-                .ok_or_else(|| {
-                    CoreError::invalid(tr("Der aktuelle Bitcoin-Kurs ist nicht verfügbar."))
-                })?;
+        let price = fetch_current_eur_price(&http).await?;
         let mut warnings = Vec::new();
         let mut by_day: HashMap<String, i64> = HashMap::new();
         for t in &txs {

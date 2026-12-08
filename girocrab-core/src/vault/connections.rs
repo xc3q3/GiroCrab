@@ -39,7 +39,24 @@ pub struct ConnectionStatus {
 pub(crate) fn normalize_login(kind: ConnectorKind, login: &str) -> String {
     match kind {
         ConnectorKind::TradeRepublic => normalize_phone(login),
+        ConnectorKind::Bitcoin if crate::connectors::bitcoin::is_address_group(login) => {
+            crate::connectors::bitcoin::canonical_address_group(login)
+                .unwrap_or_else(|_| login.trim().to_string())
+        }
         _ => login.trim().to_string(),
+    }
+}
+
+pub(crate) fn login_matches(kind: ConnectorKind, left: &str, right: &str) -> bool {
+    if kind == ConnectorKind::Bitcoin
+        && (crate::connectors::bitcoin::is_address_group(left)
+            || crate::connectors::bitcoin::is_address_group(right))
+    {
+        let canonical = crate::connectors::bitcoin::canonical_address_group;
+        left == right
+            || canonical(left).is_ok_and(|value| canonical(right).is_ok_and(|other| other == value))
+    } else {
+        left.eq_ignore_ascii_case(right)
     }
 }
 
@@ -335,7 +352,7 @@ fn deduplicate_inner(conn: &Connection) -> CoreResult<u32> {
         }
         if let Some((_, _, keep)) = keepers
             .iter()
-            .find(|(k, l, _)| *k == kind_s && l.eq_ignore_ascii_case(&norm))
+            .find(|(k, l, _)| *k == kind_s && login_matches(kind, l, &norm))
         {
             let keep = *keep;
             // move accounts; merge accounts with the same external_ref
@@ -447,7 +464,19 @@ impl Vault {
                 what: trf("Bankzugang {0}", &[&connection_id]),
             })?;
         let kind = ConnectorKind::from_str(&kind).ok_or_else(|| CoreError::invalid(kind))?;
-        let login = normalize_login(kind, &login_name);
+        let mut login = normalize_login(kind, &login_name);
+        if kind == ConnectorKind::Bitcoin {
+            let old_group = crate::connectors::bitcoin::is_address_group(&old_login);
+            let new_group = crate::connectors::bitcoin::is_address_group(&login);
+            if old_group != new_group {
+                return Err(CoreError::invalid(tr(
+                    "Für Akkumulation Adressen bitte einen eigenen Bitcoin-Zugang hinzufügen.",
+                )));
+            }
+            if new_group {
+                login = crate::connectors::bitcoin::canonical_address_group(&login)?;
+            }
+        }
         let generic = crate::connectors::descriptor(kind).name;
         let name = if display_name.trim().is_empty() {
             generic.clone()

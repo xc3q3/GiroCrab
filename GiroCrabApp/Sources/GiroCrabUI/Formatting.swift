@@ -641,7 +641,7 @@ extension ConnectorKind {
         case .finpension: return "Finpension"
         case .kontist: return "Kontist"
         case .monefit: return "Monefit SmartSaver"
-        case .bitcoin: return "Bitcoin-Wallet (xpub)"
+        case .bitcoin: return "Bitcoin Wallet"
         case .goAndGrow: return "Go & Grow"
         case .ayvensBank: return "Ayvens Bank"
         case .airPlus: return "AirPlus"

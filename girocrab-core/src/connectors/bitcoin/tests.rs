@@ -7,6 +7,140 @@ use serde_json::{Value, json};
 use super::keys::{self, ExtendedPubKey, KeyError, ScriptKind};
 use super::*;
 
+#[test]
+fn address_mode_uses_the_bitcoin_wallet_esplora_setting() {
+    let mut ctx = ConnectContext::default();
+    assert_eq!(esplora_base(&ctx).unwrap(), DEFAULT_SERVER);
+    ctx.settings.insert(
+        SERVER_SETTING.into(),
+        crate::secret::SecretString::new("https://esplora.example/api/".into()),
+    );
+    assert_eq!(esplora_base(&ctx).unwrap(), "https://esplora.example/api");
+}
+
+#[tokio::test]
+async fn bare_address_enters_the_balance_path_instead_of_key_validation() {
+    let address = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu";
+    let mut connector = BitcoinConnector::new();
+    let ctx = ConnectContext {
+        login_name: address.into(),
+        ..Default::default()
+    };
+    assert!(matches!(connector.begin(&ctx).await.unwrap(), Phase::Ready));
+    assert_eq!(canonical_address_group(address).unwrap(), address);
+    let mut invalid = ctx;
+    invalid.login_name.push('x');
+    let err = connector.begin(&invalid).await.unwrap_err();
+    assert!(
+        err.to_string()
+            .contains(tr("Die Bitcoin-Adresse ist ungültig."))
+    );
+}
+
+#[tokio::test]
+#[ignore = "queries public Esplora and price endpoints"]
+async fn live_bare_address_returns_a_depot_snapshot() {
+    let ctx = ConnectContext {
+        login_name: "1BoatSLRHtKNngkdXEeobR76b53LETtpyT".into(),
+        ..Default::default()
+    };
+    let mut connector = BitcoinConnector::new();
+    assert!(matches!(connector.begin(&ctx).await.unwrap(), Phase::Ready));
+    let result = connector.fetch(&ctx).await.unwrap();
+    assert_eq!(result.accounts.len(), 1);
+    assert_eq!(
+        result.holdings_fetched,
+        [result.accounts[0].external_ref.clone()]
+    );
+    assert!(result.holdings.iter().all(|holding| holding.direct_crypto));
+}
+
+#[test]
+fn address_group_depot_keeps_quantity_when_the_price_is_missing() {
+    let priced = address_group_result(25_000_000, Some(5_200_050));
+    let unpriced = address_group_result(25_000_000, None);
+    let empty = address_group_result(0, None);
+    assert_eq!(priced.holdings[0].holding.value_cents, 1_300_013);
+    assert_eq!(unpriced.holdings[0].holding.quantity, 0.25);
+    assert_eq!(unpriced.balances_unknown, priced.balances_reported);
+    assert_eq!(empty.holdings_fetched, priced.holdings_fetched);
+    assert!(empty.holdings.is_empty());
+}
+
+#[test]
+fn address_group_accepts_one_or_more_addresses_and_deduplicates() {
+    let legacy = "1BoatSLRHtKNngkdXEeobR76b53LETtpyT";
+    let segwit = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu";
+    assert_eq!(
+        parse_address_group(&format!("{legacy}, {segwit}, {legacy}")).unwrap(),
+        [legacy, segwit]
+    );
+    assert_eq!(
+        parse_address_group(&format!("BTC({legacy})")).unwrap(),
+        [legacy]
+    );
+    assert_eq!(
+        parse_address_group(&format!(
+            " btc( {legacy} , {segwit}, {} ) ",
+            segwit.to_uppercase()
+        ))
+        .unwrap(),
+        [legacy, segwit]
+    );
+    for invalid in [
+        "BTC()".to_string(),
+        format!("BTC({legacy},)"),
+        format!("BTC({XPUB})"),
+        format!("BTC({legacy}), ETH(0x1234)"),
+        format!("ETH({legacy})"),
+    ] {
+        assert!(parse_address_group(&invalid).is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn explicit_address_validation() {
+    let segwit = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu";
+    for address in [
+        "1BoatSLRHtKNngkdXEeobR76b53LETtpyT",
+        "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy",
+        segwit,
+    ] {
+        assert_eq!(
+            keys::normalize_mainnet_address(address).as_deref(),
+            Some(address)
+        );
+    }
+    assert_eq!(
+        keys::normalize_mainnet_address(&segwit.to_uppercase()).as_deref(),
+        Some(segwit)
+    );
+    for address in [
+        XPUB,
+        "bc1Qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu",
+        "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyq",
+    ] {
+        assert!(keys::normalize_mainnet_address(address).is_none());
+    }
+}
+
+#[test]
+fn address_summary_distinguishes_zero_from_incomplete_data() {
+    let mut response = json!({
+        "address": "fixture",
+        "chain_stats": {"funded_txo_sum": 1500, "spent_txo_sum": 1000},
+        "mempool_stats": {"funded_txo_sum": 700, "spent_txo_sum": 0}
+    });
+    assert_eq!(confirmed_sats(&response, "fixture"), Some(500));
+    assert_eq!(confirmed_sats(&response, "other"), None);
+    response["chain_stats"]["spent_txo_sum"] = json!(1500);
+    assert_eq!(confirmed_sats(&response, "fixture"), Some(0));
+    response["chain_stats"]["spent_txo_sum"] = json!(1600);
+    assert_eq!(confirmed_sats(&response, "fixture"), None);
+    response["chain_stats"]["spent_txo_sum"] = Value::Null;
+    assert_eq!(confirmed_sats(&response, "fixture"), None);
+}
+
 // Test vectors of BIP44 / BIP49 / BIP84 for the mnemonic
 // "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about".
 const XPUB: &str = "xpub6BosfCnifzxcFwrSzQiqu2DBVTshkCXacvNsWGYJVVhhawA7d4R5WSWGFNbi8Aw6ZRc1brxMyWMzG3DSSSSoekkudhUd9yLb6qx39T9nMdj";

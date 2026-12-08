@@ -347,14 +347,14 @@ pub fn descriptor(kind: ConnectorKind) -> BankDescriptor {
         },
         ConnectorKind::Bitcoin => BankDescriptor {
             kind,
-            name: "Bitcoin-Wallet (xpub)".into(),
-            protocol: tr("Bitcoin-Wallet (nur lesen, xpub/ypub/zpub)").into(),
+            name: "Bitcoin Wallet".into(),
+            protocol: tr("Bitcoin Wallet (nur lesen)").into(),
             bank_code: "".into(),
             sf_symbol: "bitcoinsign.circle".into(),
-            login_label: tr("Erweiterter öffentlicher Schlüssel (xpub, ypub oder zpub)").into(),
+            login_label: tr("Erweiterter öffentlicher Schlüssel (xpub, ypub oder zpub) oder öffentliche Adressen").into(),
             secret_label: tr("(kein Passwort nötig)").into(),
             required_settings: vec![],
-            note: tr("Nur lesen: Mit dem erweiterten öffentlichen Schlüssel des Wallet-Kontos (z. B. m/84'/0'/0') werden Empfangs- und Wechselgeld-Adressen abgeleitet; damit lässt sich nichts ausgeben. Die Umsätze kommen von mempool.space oder einem eigenen Esplora-Server (Einstellungen der Verbindung); dieser Server sieht alle Adressen des Wallets. Der Euro-Kurs kommt von mempool.space. Niemals den privaten Schlüssel (xprv) oder die Wiederherstellungswörter eingeben.").into(),
+            note: format!("{}\n\n{}", tr("Nur lesen: Mit dem erweiterten öffentlichen Schlüssel des Wallet-Kontos (z. B. m/84'/0'/0') werden Empfangs- und Wechselgeld-Adressen abgeleitet; damit lässt sich nichts ausgeben. Die Umsätze kommen von mempool.space oder einem eigenen Esplora-Server (Einstellungen der Verbindung); dieser Server sieht alle Adressen des Wallets. Der Euro-Kurs kommt von mempool.space. Niemals den privaten Schlüssel (xprv) oder die Wiederherstellungswörter eingeben."), tr("Akkumulation Adressen: Eine öffentliche Bitcoin-Adresse direkt eingeben oder mehrere mit Kommas trennen. GiroCrab summiert die bestätigten Bestände.")),
         },
         ConnectorKind::Finpension => BankDescriptor {
             kind,
@@ -926,7 +926,7 @@ pub const BANK_MATRIX: &[MatrixEntry] = &[
         issues: &[],
     },
     MatrixEntry {
-        name: "Bitcoin-Wallet (xpub/ypub/zpub)",
+        name: "Bitcoin Wallet",
         kind: Some(ConnectorKind::Bitcoin),
         interface: Interface::RestApi,
         official: Some(true),

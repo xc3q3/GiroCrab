@@ -103,7 +103,12 @@ impl Vault {
         login_name: String,
     ) -> CoreResult<(i64, bool)> {
         let info = crate::connectors::descriptor(connector);
-        let login_name = super::connections::normalize_login(connector, &login_name);
+        let mut login_name = super::connections::normalize_login(connector, &login_name);
+        if connector == ConnectorKind::Bitcoin
+            && crate::connectors::bitcoin::is_address_group(&login_name)
+        {
+            login_name = crate::connectors::bitcoin::canonical_address_group(&login_name)?;
+        }
         // Same provider + same login: update instead of creating a duplicate.
         // A live match wins over a deleted one; a deleted one is revived.
         let existing: Vec<(i64, String, bool)> = {
@@ -118,8 +123,11 @@ impl Vault {
         };
         if let Some((id, _, deleted)) = existing.iter().find(|(_, l, _)| {
             !login_name.is_empty()
-                && super::connections::normalize_login(connector, l)
-                    .eq_ignore_ascii_case(&login_name)
+                && super::connections::login_matches(
+                    connector,
+                    &super::connections::normalize_login(connector, l),
+                    &login_name,
+                )
         }) {
             if !display_name.trim().is_empty() {
                 let old_name: String = conn.query_row(

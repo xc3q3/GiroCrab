@@ -43,7 +43,7 @@ struct KindAddForm: View {
     static func loginRequired(_ kind: ConnectorKind) -> Bool {
         [.comdirect, .tradeRepublic, .advanzia, .volksbankKasselGoettingen, .direkt1822, .finTsGeneric, .alteLeipziger,
          // their connectors refuse to sign in without it (customer number, user name, token)
-         .hanseaticBank, .easybank, .ibkr, .kontist, .volkswagenBank, .uberspace, .fordMoney, .opelDirektbank, .bhw, .monefit, .goAndGrow, .ayvensBank, .bwBankCard].contains(kind)
+         .hanseaticBank, .easybank, .ibkr, .kontist, .volkswagenBank, .uberspace, .fordMoney, .opelDirektbank, .bhw, .monefit, .goAndGrow, .ayvensBank, .bwBankCard, .bitcoin].contains(kind)
     }
 
     /// Page where the bank hands out the API credentials GiroCrab asks for.
@@ -65,7 +65,11 @@ struct KindAddForm: View {
     @ViewBuilder private var standardForm: some View {
         if let d = bankCatalog().first(where: { $0.kind == kind }) {
             Section {
-                TextField(d.loginLabel, text: $login, prompt: loginRequired ? nil : Text("Optional"))
+                TextField(
+                    d.loginLabel,
+                    text: $login,
+                    prompt: kind == .bitcoin ? Text(verbatim: "xpub… / bc1q…, bc1p…") : (loginRequired ? nil : Text("Optional"))
+                )
                     .autocorrectionDisabled()
                     .sensitive() // login names and card numbers
                     .onChange(of: canAdd, initial: true) { _, ok in submit?.update(ok, commit) }

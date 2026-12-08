@@ -1252,6 +1252,28 @@ fn english(de: &str) -> Option<&'static str> {
         "Der Schlüssel ist ungültig. Bitte den erweiterten öffentlichen Schlüssel (xpub, ypub oder zpub) vollständig eintragen." => {
             "The key is invalid. Please enter the complete extended public key (xpub, ypub or zpub)."
         }
+        "Bitcoin Wallet (nur lesen)" => "Bitcoin Wallet (read only)",
+        "Erweiterter öffentlicher Schlüssel (xpub, ypub oder zpub) oder öffentliche Adressen" => {
+            "Extended public key (xpub, ypub or zpub) or public addresses"
+        }
+        "Akkumulation Adressen: Eine öffentliche Bitcoin-Adresse direkt eingeben oder mehrere mit Kommas trennen. GiroCrab summiert die bestätigten Bestände." => {
+            "Address aggregation: enter one public Bitcoin address or separate multiple addresses with commas. GiroCrab adds their confirmed balances."
+        }
+        "Kein Bitcoin-Kurs verfügbar. Der BTC-Bestand wurde ohne EUR-Bewertung abgerufen." => {
+            "No Bitcoin price available. The BTC balance was retrieved without a EUR valuation."
+        }
+        "Für Akkumulation Adressen bitte einen eigenen Bitcoin-Zugang hinzufügen." => {
+            "Add a separate Bitcoin connection for address aggregation."
+        }
+        "Mehrere Bitcoin-Adressen mit Kommas trennen." => {
+            "Separate multiple Bitcoin addresses with commas."
+        }
+        "BTC-Adresse {0} ist ungültig." => "BTC address {0} is invalid.",
+        "Der Bitcoin-Gesamtbestand ist ungültig." => "The total Bitcoin balance is invalid.",
+        "Die Bitcoin-Adresse ist ungültig." => "The Bitcoin address is invalid.",
+        "Der Bitcoin-Bestand konnte nicht abgerufen werden." => {
+            "The Bitcoin balance could not be retrieved."
+        }
         "Die Adresse des Bitcoin-Servers ist ungültig. Erwartet wird z. B. https://mempool.space/api." => {
             "The Bitcoin server address is invalid. Expected is e.g. https://mempool.space/api."
         }

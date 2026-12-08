@@ -292,7 +292,7 @@ fn own_api() -> Vec<(ConnectorKind, &'static str, &'static str)> {
         ),
         (
             ConnectorKind::Bitcoin,
-            "Bitcoin-Wallet (xpub)",
+            "Bitcoin Wallet",
             "bitcoin btc krypto crypto kryptowährung wallet xpub ypub zpub hardware wallet mempool",
         ),
         (

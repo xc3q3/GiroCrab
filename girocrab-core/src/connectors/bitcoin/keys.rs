@@ -370,6 +370,50 @@ fn convert_bits(data: &[u8], from: u32, to: u32) -> Vec<u8> {
     out
 }
 
+pub(super) fn normalize_mainnet_address(address: &str) -> Option<String> {
+    let address = address.trim();
+    if address.len() > 90 {
+        return None;
+    }
+    if matches!(address.as_bytes().first(), Some(b'1' | b'3')) {
+        let decoded = base58check_decode(address)?;
+        return (decoded.len() == 21 && matches!(decoded[0], 0 | 5)).then(|| address.to_string());
+    }
+    if address.bytes().any(|b| b.is_ascii_lowercase())
+        && address.bytes().any(|b| b.is_ascii_uppercase())
+    {
+        return None;
+    }
+    let normalized = address.to_ascii_lowercase();
+    let data: Vec<u8> = normalized
+        .strip_prefix("bc1")?
+        .bytes()
+        .map(|b| {
+            CHARSET
+                .iter()
+                .position(|&symbol| b == symbol)
+                .map(|i| i as u8)
+        })
+        .collect::<Option<_>>()?;
+    let (version, rest) = data.split_first()?;
+    let program = rest.get(..rest.len().checked_sub(6)?)?;
+    let bits = program.len() * 5;
+    let padding = bits % 8;
+    let bytes = bits / 8;
+    if !(2..=40).contains(&bytes) || padding >= 5 || *program.last()? & ((1u8 << padding) - 1) != 0
+    {
+        return None;
+    }
+    let checksum = match version {
+        0 if matches!(bytes, 20 | 32) => 1,
+        1..=16 => 0x2bc830a3,
+        _ => return None,
+    };
+    let mut expanded = vec![3, 3, 0, 2, 3]; // Bech32 HRP expansion of "bc"
+    expanded.extend(data);
+    (polymod(&expanded) == checksum).then_some(normalized)
+}
+
 /// Witness version 0 address (bech32, not bech32m).
 pub fn segwit_v0_address(hrp: &str, program: &[u8]) -> String {
     let mut data = vec![0u8];
